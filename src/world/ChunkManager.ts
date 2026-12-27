@@ -5,6 +5,7 @@ import { resolveDataUrl } from '../utils/assetUrl';
 import { BuildingTextureSet, type FacadeKind } from './BuildingTextures';
 import { buildRoadGeometry, createRoadMaterial, layOutRoads, type RoadPath } from './RoadMesh';
 import { createRandom, StreetScenery, type LampSpot, type TreeSpot } from './StreetScenery';
+import type { PhotoGround } from './PhotoGround';
 import { TerrainSystem } from './TerrainSystem';
 import type { BuildingCategory, ChunkData, ChunkIndexEntry, ChunksIndex } from './types';
 
@@ -250,6 +251,8 @@ export class ChunkManager {
     stationClearances: StationClearanceZone[] = [],
     radiusOptions?: StreamRadiusOptions,
     treesPerChunk = 420,
+    /** Buildings that a surveyed model stands in for. */
+    private readonly replaced: ReadonlySet<number> = new Set(),
   ) {
     this.group.name = 'ChunkManager';
     this.terrain = terrain;
@@ -426,6 +429,7 @@ export class ChunkManager {
 
     for (let bi = 0; bi < data.buildings.length; bi++) {
       const b = data.buildings[bi];
+      if (this.replaced.has(b.id)) continue;
       const poly = cleanPolygon(b.pts);
       if (poly.length < 3) continue;
       if (b.h > 14) this.nudgeOffRailway(poly);
@@ -751,6 +755,9 @@ export class ChunkManager {
       taken.blockDisc(x, z, 1.6);
     };
 
+    const photo = this.terrain.photoGround;
+    if (photo) this.plantFromPhoto(data, photo, rand, tryTree);
+
     // Street trees and lamps follow the kerb
     for (const p of paths) {
       if (p.road.cls === 'motorway' || p.road.cls === 'trunk') continue;
@@ -764,6 +771,7 @@ export class ChunkManager {
           for (const side of [-1, 1]) {
             if (rand() > 0.62) continue;
             const o = (p.halfW + 3.4) * side;
+            if (photo?.covers(n.x, n.z)) continue; // the photograph shows where the trees are
             tryTree(n.x + n.nx * o, n.z + n.nz * o, 5.5 + rand() * 4.5, rand() > 0.45 ? 0 : 1);
           }
         }
@@ -785,6 +793,7 @@ export class ChunkManager {
     for (let i = 0; i < this.treesPerChunk * 2.2 && trees.length < this.treesPerChunk; i++) {
       const x = data.minX + rand() * data.size;
       const z = data.minZ + rand() * data.size;
+      if (photo?.covers(x, z)) continue;
       const y = this.terrain.getGroundHeight(x, z);
       const patch = Math.sin(x * 0.021 + z * 0.013) + Math.cos(x * 0.011 - z * 0.027);
       if (y < 13 && patch < -0.35 && rand() > 0.25) continue;
@@ -795,6 +804,25 @@ export class ChunkManager {
 
     this.scenery.plantTrees(trees, group);
     this.scenery.placeLamps(lamps, group);
+  }
+
+  /** Trees where the aerial photograph has them: a share of the wooded cells, spread evenly. */
+  private plantFromPhoto(
+    data: ChunkData, photo: PhotoGround, rand: () => number, tryTree: (x: number, z: number, h: number, kind: number) => void,
+  ): void {
+    const cell = 4;
+    const spots: [number, number][] = [];
+    for (let z = data.minZ + cell / 2; z < data.minZ + data.size; z += cell) {
+      for (let x = data.minX + cell / 2; x < data.minX + data.size; x += cell) if (photo.hasTrees(x, z)) spots.push([x, z]);
+    }
+    const share = Math.min(1, (this.treesPerChunk * 1.5) / Math.max(1, spots.length));
+    for (const [x, z] of spots) {
+      if (rand() > share) continue;
+      const roll = rand();
+      // Where only some can be planted they are drawn larger, so woods still look closed
+      const grow = 1 + (1 - share) * 0.45;
+      tryTree(x + (rand() - 0.5) * 3, z + (rand() - 0.5) * 3, (5 + rand() * 5) * grow, roll < 0.6 ? 0 : 1);
+    }
   }
 
   private checkIdle(): void {

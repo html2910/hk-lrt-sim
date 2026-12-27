@@ -70,28 +70,31 @@ def verify_all() -> int:
     if meta_path.is_file() and bin_path.is_file():
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
         cols, rows = meta["cols"], meta["rows"]
-        expected_bytes = cols * rows * 4
+        packed = meta.get("encoding") == "uint16le-cm"  # written by build_landsd_terrain.py
+        expected_bytes = cols * rows * (2 if packed else 4)
         actual_bytes = bin_path.stat().st_size
         check(actual_bytes == expected_bytes, f"Heightmap byte size mismatch: {actual_bytes} != {expected_bytes}")
 
-        heights = array.array("f")
+        heights = array.array("H" if packed else "f")
         with bin_path.open("rb") as f:
             heights.frombytes(f.read())
         if sys.byteorder != "little":
             heights.byteswap()
+        if packed:
+            heights = array.array("f", (h / 100 - meta["heightOffset"] for h in heights))
 
         bad_vals = sum(1 for h in heights if not math.isfinite(h))
         min_h = min(heights)
         max_h = max(heights)
         check(bad_vals == 0, f"Heightmap contains {bad_vals} NaN/Inf values")
-        check(min_h == 0.0, f"Heightmap minHeight expected 0.0, got {min_h}")
+        check(-20.0 <= min_h <= 0.5, f"Heightmap minHeight expected near sea level, got {min_h}")
         check(540.0 <= max_h <= 600.0, f"Heightmap maxHeight expected in [540, 600]m (Castle Peak), got {max_h:.2f}m")
         peak = meta["peakLocation"]
         check(peak["x"] < 0.0, f"Peak expected west of Siu Hong (Castle Peak, x < 0), got x={peak['x']}")
 
         print(f"  Grid: {cols} x {rows} ({meta['cellSizeX']}m x {meta['cellSizeZ']}m), size: {actual_bytes / 1024:.1f} KB")
         print(f"  Elevation range: {min_h:.2f}m .. {max_h:.2f}m")
-        print(f"  Peak (Castle Peak / 青山): {peak['height']:.2f}m at lat={peak['lat']}, lon={peak['lon']} ENU=({peak['x']}, {peak['z']})")
+        print(f"  Peak (Castle Peak / 青山): {peak['height']:.2f}m ENU=({peak['x']}, {peak['z']})")
         samples = [
             ("Siu Hong (Origin)", 0.0, 0.0),
             ("Tuen Mun Ferry Pier", *latlon_to_enu(22.37256, 113.96648)),

@@ -265,10 +265,11 @@ export class TrackNetworkBuilder {
       roughness: 0.9,
       metalness: 0.04,
     });
+    // The real masts are painted a rusty orange-brown
     this.ohleMat = new THREE.MeshStandardMaterial({
-      color: 0x767a7c,
-      roughness: 0.55,
-      metalness: 0.55,
+      color: 0xa0592c,
+      roughness: 0.6,
+      metalness: 0.15,
     });
     this.wireMat = new THREE.MeshBasicMaterial({
       color: 0x262c32,
@@ -419,9 +420,7 @@ export class TrackNetworkBuilder {
     const mastMatrices: THREE.Matrix4[] = [];
     const pierMatrices: THREE.Matrix4[] = [];
 
-    const [grassR, grassG, grassB] = srgbHexToLinear(0x5a7340, this._tmpColor);
-    const [curbR, curbG, curbB] = srgbHexToLinear(0x9ca3a8, this._tmpColor);
-    const [ballastR, ballastG, ballastB] = srgbHexToLinear(0x8b8276, this._tmpColor);
+    const [ballastR, ballastG, ballastB] = srgbHexToLinear(0x786859, this._tmpColor);
     const [slabR, slabG, slabB] = srgbHexToLinear(0x7c8288, this._tmpColor);
     const [sleeperR, sleeperG, sleeperB] = srgbHexToLinear(0x93908a, this._tmpColor);
     const [concR, concG, concB] = srgbHexToLinear(0xc5c9ce, this._tmpColor);
@@ -444,21 +443,9 @@ export class TrackNetworkBuilder {
       const isWaterBr = !isViaduct && (a.isWaterBridge || b.isWaterBridge);
 
       // Authentic regional trackbed styling
-      const isTswGrass = !isViaduct && !isWaterBr && mx > 1550 && mz < -4000;
       const isEmbeddedStreet = !isViaduct && !isWaterBr && mx > 3600 && mz > -4250;
 
-      if (isTswGrass) {
-        pushTrackRibbon(bedBuf, a, b, tx, tz, TRACKBED_HALF_W, -0.11, -0.45, grassR, grassG, grassB, true);
-        // Subtle concrete edge curbs flanking Tin Shui Wai grass trackbed
-        for (const side of [-1, 1]) {
-          const lx = tz * side;
-          const lz = -tx * side;
-          const off = TRACKBED_HALF_W + 0.09;
-          const sa: EvaluatedRailPoint = { ...a, x: a.x + lx * off, z: a.z + lz * off };
-          const sb: EvaluatedRailPoint = { ...b, x: b.x + lx * off, z: b.z + lz * off };
-          pushTrackRibbon(bedBuf, sa, sb, tx, tz, 0.1, -0.09, -0.42, curbR, curbG, curbB, true);
-        }
-      } else if (isEmbeddedStreet) {
+      if (isEmbeddedStreet) {
         // Paved track: concrete up to the rail head, with a dark flange groove along each rail
         pushTrackRibbon(viaductBuf, a, b, tx, tz, TRACKBED_HALF_W + 0.35, -0.035, -0.4, slabR, slabG, slabB, true);
         for (const side of [-1, 1]) {
@@ -483,7 +470,7 @@ export class TrackNetworkBuilder {
         pushTrackRibbon(railBuf, ra, rb, tx, tz, RAIL_HEAD_W * 0.85, -RAIL_H + 0.03, -RAIL_H, 0.12, 0.07, 0.045, true);
       }
 
-      // Concrete sleepers on ballasted / grass tracks
+      // Concrete sleepers on ballasted track
       if (!isEmbeddedStreet) {
         sleeperAcc += len;
         while (sleeperAcc >= SLEEPER_SPACING) {

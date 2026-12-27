@@ -442,10 +442,30 @@ button {
 
 .menu-extra label {
   display: flex;
+  flex: none;
+  white-space: nowrap;
   align-items: center;
   gap: 10px;
   min-height: 32px;
   cursor: pointer;
+}
+
+.menu-credit {
+  align-self: center;
+  margin: 0 0 0 auto;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: right;
+  color: rgba(222, 229, 232, 0.62);
+}
+
+.menu-credit a {
+  color: inherit;
+  text-underline-offset: 2px;
+}
+
+.menu-credit a:hover {
+  color: #fff;
 }
 
 input[type='range'] {
@@ -953,6 +973,13 @@ input[type='checkbox'] {
   }
   .menu-foot {
     display: block;
+  }
+  .menu-extra {
+    flex-wrap: wrap;
+  }
+  .menu-credit {
+    margin: 6px 0 0;
+    text-align: left;
   }
   .choice {
     width: 100%;

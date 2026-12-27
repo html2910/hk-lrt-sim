@@ -12,6 +12,7 @@ import {
   pushQuadColor,
   pushRampBox,
   srgbHexToLinear,
+  type ColorBuffers,
 } from './geometryUtils';
 import type { RailElevationModel } from './RailElevationModel';
 import { createStationLightboxTexture, SharedRailTextures } from './StationSignTextures';
@@ -92,6 +93,75 @@ export interface StationInfoSummary {
   railTopY: number;
   platformTopY: number;
   isElevated: boolean;
+}
+
+/**
+ * The shelter found at most stops: mint steel posts along the back whose tops curve over into
+ * brackets, a ribbed roof that rises towards the track, and orange beams front and back.
+ */
+function pushStopCanopy(
+  buf: ColorBuffers, p: { x: number; z: number; tx: number; tz: number }, floorY: number,
+  lInner: number, lOuter: number, span: number, roof: number, tmp: THREE.Color,
+): void {
+  const { x: ox, z: oz, tx, tz } = p;
+  const mint = srgbHexToLinear(0x7fc4ae, tmp);
+  const orange = srgbHexToLinear(0xe9702a, tmp);
+  const top = srgbHexToLinear(roof, tmp);
+  const under = srgbHexToLinear(0xd9d8cf, tmp);
+  const rib = srgbHexToLinear(0xa9a79d, tmp);
+  const post = lOuter - 0.3;
+  // Roof section from the back edge, round the curve and up to the front edge: [across, height]
+  const section: [number, number][] = [];
+  for (let k = 0; k <= 5; k++) {
+    const a = (k / 5) * (Math.PI / 2);
+    section.push([lOuter + 0.12 - (1 - Math.cos(a)) * 0.95, 2.42 + Math.sin(a) * 0.72]);
+  }
+  section.push([(lInner + lOuter) / 2 - 0.2, 3.26], [lInner + 0.1, 3.42]);
+
+  const at = (s: number, l: number): [number, number] => [ox + tx * s + tz * l, oz + tz * s - tx * l];
+  for (let k = 0; k < section.length - 1; k++) {
+    const [l0, y0] = section[k];
+    const [l1, y1] = section[k + 1];
+    const len = Math.hypot(l1 - l0, y1 - y0);
+    const nl = (y1 - y0) / len;
+    const ny = (l0 - l1) / len;
+    const [ax, az] = at(-span, l0);
+    const [bx, bz] = at(span, l0);
+    const [cx, cz] = at(span, l1);
+    const [dx, dz] = at(-span, l1);
+    for (const [sign, lift, col] of [[1, 0.05, top], [-1, 0, under]] as const) {
+      pushQuadColor(
+        buf,
+        ax, floorY + y0 + lift, az, bx, floorY + y0 + lift, bz, cx, floorY + y1 + lift, cz, dx, floorY + y1 + lift, dz,
+        tz * nl * sign, ny * sign, -tx * nl * sign, col[0], col[1], col[2],
+      );
+    }
+    // Ribs of the sheeting, and the brackets that carry it
+    const lm = (l0 + l1) / 2;
+    const ym = (y0 + y1) / 2;
+    const w = Math.abs(l1 - l0) / 2 + 0.02;
+    const h = Math.abs(y1 - y0) / 2;
+    for (let s = -span + 0.6; s < span; s += 1.2) {
+      pushLocalBox(buf, ox, floorY, oz, tx, tz, s - 0.03, s + 0.03, ym - h * 0.6 - 0.05, ym + h * 0.6 - 0.005, lm - w, lm + w, rib[0], rib[1], rib[2]);
+    }
+    const thick = k < 5 ? 0.12 : 0.1;
+    for (let s = -span + 1.5; s <= span - 1.4; s += (2 * span - 3) / Math.round((2 * span - 3) / 5)) {
+      pushLocalBox(buf, ox, floorY, oz, tx, tz, s - 0.07, s + 0.07, ym - h - thick - 0.03, ym + h - 0.03, lm - w, lm + w, mint[0], mint[1], mint[2]);
+    }
+  }
+  for (let s = -span + 1.5; s <= span - 1.4; s += (2 * span - 3) / Math.round((2 * span - 3) / 5)) {
+    pushLocalBox(buf, ox, floorY, oz, tx, tz, s - 0.11, s + 0.11, 0, 2.5, post - 0.02, post + 0.24, mint[0], mint[1], mint[2]);
+  }
+  // Orange beams along both edges
+  pushLocalBox(buf, ox, floorY, oz, tx, tz, -span, span, 3.3, 3.5, lInner + 0.04, lInner + 0.14, orange[0], orange[1], orange[2]);
+  pushLocalBox(buf, ox, floorY, oz, tx, tz, -span, span, 2.12, 2.4, post + 0.02, post + 0.12, orange[0], orange[1], orange[2]);
+  // Mint railings at the back
+  for (const y of [0.12, 1.02]) {
+    pushLocalBox(buf, ox, floorY, oz, tx, tz, -21, 21, y, y + 0.06, lOuter - 0.1, lOuter - 0.04, mint[0], mint[1], mint[2]);
+  }
+  for (let s = -21; s <= 21; s += 0.42) {
+    pushLocalBox(buf, ox, floorY, oz, tx, tz, s - 0.012, s + 0.012, 0.12, 1.02, lOuter - 0.085, lOuter - 0.055, mint[0], mint[1], mint[2]);
+  }
 }
 
 export class StationFactory {
@@ -373,9 +443,6 @@ export class StationFactory {
     const [skirtR, skirtG, skirtB] = srgbHexToLinear(0x8a9199, this._tmpColor);
     const [yellowR, yellowG, yellowB] = srgbHexToLinear(0xfacc15, this._tmpColor);
     const [tactileR, tactileG, tactileB] = srgbHexToLinear(0xd6be54, this._tmpColor);
-    const [whiteR, whiteG, whiteB] = srgbHexToLinear(0xf1f5f9, this._tmpColor);
-    const [navyR, navyG, navyB] = srgbHexToLinear(0x0b2c54, this._tmpColor);
-    const [steelR, steelG, steelB] = srgbHexToLinear(0x8b95a1, this._tmpColor);
     const [darkSteelR, darkSteelG, darkSteelB] = srgbHexToLinear(0x3f4752, this._tmpColor);
     const [podiumR, podiumG, podiumB] = srgbHexToLinear(0xcfd4da, this._tmpColor);
     const [podiumTrimR, podiumTrimG, podiumTrimB] = srgbHexToLinear(0x64748b, this._tmpColor);
@@ -455,143 +522,11 @@ export class StationFactory {
 
       // 4. Architecture-specific canopy / enclosure / podium / lift tower
       let signHangY = platformTopY + 2.55;
-      if (arch === 'ground_classic') {
-        const span = 18.0;
-        const roofY = platformTopY + 3.35;
-        pushLocalBox(
-          solidBuf, ox, roofY, oz, tx, tz,
-          -span, span, 0.0, 0.22,
-          lInner + 0.05, lOuter + 0.25,
-          whiteR, whiteG, whiteB,
-        );
-        pushLocalBox(
-          solidBuf, ox, roofY, oz, tx, tz,
-          -span, span, -0.14, 0.06,
-          lInner + 0.02, lInner + 0.14,
-          navyR, navyG, navyB,
-        );
-        pushLocalBox(
-          solidBuf, ox, roofY, oz, tx, tz,
-          -span, span, -0.14, 0.06,
-          lOuter + 0.16, lOuter + 0.28,
-          navyR, navyG, navyB,
-        );
-        for (let s = -16; s <= 16; s += 8) {
-          pushLocalBox(
-            solidBuf, ox, platformTopY, oz, tx, tz,
-            s - 0.1, s + 0.1, 0.0, 3.35,
-            lOuter - 0.28, lOuter - 0.08,
-            steelR, steelG, steelB,
-          );
-          pushLocalBox(
-            solidBuf, ox, roofY - 0.18, oz, tx, tz,
-            s - 0.09, s + 0.09, 0.0, 0.18,
-            lInner + 0.18, lOuter - 0.08,
-            steelR, steelG, steelB,
-          );
-        }
-        pushLocalBox(
-          solidBuf, ox, platformTopY, oz, tx, tz,
-          -19, 19, 0.92, 1.0, lOuter - 0.12, lOuter - 0.05,
-          steelR, steelG, steelB,
-        );
-        pushLocalBox(
-          solidBuf, ox, platformTopY, oz, tx, tz,
-          -19, 19, 0.45, 0.52, lOuter - 0.12, lOuter - 0.05,
-          steelR, steelG, steelB,
-        );
-      } else if (arch === 'tsw_modern') {
-        const span = 19.0;
-        const eaveY = platformTopY + 3.2;
-        const apexExtra = 1.15;
-        const vaultSegs = 6;
-        const vSpanL = W + 0.3;
-
-        for (let k = 0; k < vaultSegs; k++) {
-          const u0 = k / vaultSegs;
-          const u1 = (k + 1) / vaultSegs;
-          const l0 = lInner + u0 * vSpanL;
-          const l1 = lInner + u1 * vSpanL;
-          const y0 = eaveY + Math.sin(u0 * Math.PI) * apexExtra;
-          const y1 = eaveY + Math.sin(u1 * Math.PI) * apexExtra;
-
-          const p0x = ox - tx * span + lx * l0;
-          const p0z = oz - tz * span + lz * l0;
-          const p1x = ox + tx * span + lx * l0;
-          const p1z = oz + tz * span + lz * l0;
-          const p2x = ox + tx * span + lx * l1;
-          const p2z = oz + tz * span + lz * l1;
-          const p3x = ox - tx * span + lx * l1;
-          const p3z = oz - tz * span + lz * l1;
-
-          pushQuadColor(
-            vaultBuf,
-            p0x, y0, p0z, p1x, y0, p1z, p2x, y1, p2z, p3x, y1, p3z,
-            0, 1, 0,
-            1, 1, 1,
-          );
-        }
-
-        for (let s = -18; s <= 18; s += 6) {
-          pushLocalBox(
-            solidBuf, ox, platformTopY, oz, tx, tz,
-            s - 0.1, s + 0.1, 0.0, 3.25,
-            lOuter - 0.24, lOuter - 0.06,
-            steelR, steelG, steelB,
-          );
-          for (let k = 0; k < vaultSegs; k++) {
-            const u0 = k / vaultSegs;
-            const u1 = (k + 1) / vaultSegs;
-            const l0 = lInner + u0 * vSpanL;
-            const l1 = lInner + u1 * vSpanL;
-            const y0 = eaveY + Math.sin(u0 * Math.PI) * apexExtra - 0.08;
-            const y1 = eaveY + Math.sin(u1 * Math.PI) * apexExtra - 0.08;
-            const lm = 0.5 * (l0 + l1);
-            const ym = 0.5 * (y0 + y1);
-            pushLocalBox(
-              solidBuf, ox, ym, oz, tx, tz,
-              s - 0.08, s + 0.08, -0.07, 0.09,
-              lm - (vSpanL / vaultSegs) * 0.52, lm + (vSpanL / vaultSegs) * 0.52,
-              steelR, steelG, steelB,
-            );
-          }
-        }
-        pushLocalBox(
-          glassBuf, ox, platformTopY, oz, tx, tz,
-          -18, 18, 0.35, 2.25,
-          lOuter - 0.1, lOuter - 0.04,
-          1, 1, 1,
-        );
-        signHangY = platformTopY + 2.65;
-      } else if (arch === 'elevated') {
-        const span = 21.0;
-        const roofY = platformTopY + 3.45;
-        pushLocalBox(
-          solidBuf, ox, roofY, oz, tx, tz,
-          -span, span, 0.0, 0.26,
-          lInner + 0.0, lOuter + 0.4,
-          whiteR, whiteG, whiteB,
-        );
-        pushLocalBox(
-          solidBuf, ox, roofY, oz, tx, tz,
-          -span, span, -0.18, 0.08,
-          lInner - 0.05, lInner + 0.14,
-          navyR, navyG, navyB,
-        );
-        pushLocalBox(
-          glassBuf, ox, platformTopY, oz, tx, tz,
-          -span, span, 0.15, 2.65,
-          lOuter - 0.09, lOuter - 0.03,
-          1, 1, 1,
-        );
-        for (let s = -20; s <= 20; s += 5) {
-          pushLocalBox(
-            solidBuf, ox, platformTopY, oz, tx, tz,
-            s - 0.1, s + 0.1, 0.0, 3.45,
-            lOuter - 0.22, lOuter - 0.04,
-            darkSteelR, darkSteelG, darkSteelB,
-          );
-        }
+      if (arch !== 'podium_terminus') {
+        const roof = station.nameZh === '屯門' ? 0x5fa6d8 : 0xcf8f62;
+        pushStopCanopy(solidBuf, p, platformTopY, lInner, lOuter, isElev ? 20 : 18.5, roof, this._tmpColor);
+      }
+      if (arch === 'elevated') {
         // Full vertical Lift Tower + Staircase Shaft descending strictly to groundY - 2.0m
         if (pi === 0 || platforms.length === 1 || pi === 1) {
           const towerBaseY = Math.min(p.groundY, railTopY - 6.5) - 2.0;
@@ -653,36 +588,6 @@ export class StationFactory {
           );
         }
         signHangY = platformTopY + 2.6;
-      } else {
-        const span = 11.0;
-        const roofY = platformTopY + 2.95;
-        pushLocalBox(
-          solidBuf, ox, roofY, oz, tx, tz,
-          -span, span, 0.0, 0.18,
-          lInner + 0.15, lOuter + 0.15,
-          whiteR, whiteG, whiteB,
-        );
-        pushLocalBox(
-          solidBuf, ox, roofY, oz, tx, tz,
-          -span, span, -0.1, 0.05,
-          lInner + 0.12, lInner + 0.22,
-          navyR, navyG, navyB,
-        );
-        for (let s = -9; s <= 9; s += 9) {
-          pushLocalBox(
-            solidBuf, ox, platformTopY, oz, tx, tz,
-            s - 0.08, s + 0.08, 0.0, 2.95,
-            lOuter - 0.22, lOuter - 0.06,
-            steelR, steelG, steelB,
-          );
-        }
-        pushLocalBox(
-          solidBuf, ox, platformTopY, oz, tx, tz,
-          -20, 20, 0.85, 0.92,
-          lOuter - 0.1, lOuter - 0.04,
-          steelR, steelG, steelB,
-        );
-        signHangY = platformTopY + 2.25;
       }
 
       // 5. Waiting bench shifted cleanly between columns (s = +3.2..+7.6, clear of s=0 column!)

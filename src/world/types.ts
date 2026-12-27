@@ -24,13 +24,12 @@ export interface TerrainMeta {
   cellSizeZ: number;
   minHeight: number;
   maxHeight: number;
-  peakLocation: {
-    x: number;
-    z: number;
-    lat: number;
-    lon: number;
-    height: number;
-  };
+  peakLocation: { x: number; z: number; height: number };
+  encoding: 'uint16le-cm';
+  /** Added to every stored height, in metres. */
+  heightOffset: number;
+  rowOrder: string;
+  source: string;
 }
 
 export interface LrtStationPlatform {

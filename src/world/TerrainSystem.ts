@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { PhotoGround } from './PhotoGround';
 import { applyWorldDetail } from './SurfaceDetail';
 import type { LrtData, MajorRoadsGlobalData, TerrainMeta, WaterGlobalData } from './types';
 
@@ -10,118 +11,12 @@ const NEAR_PATCH_SIZE = 1600;
 const NEAR_SEGS = 128;
 const NEAR_SNAP = 64;
 
-const FAR_SEGS_X = 240;
-const FAR_SEGS_Z = 300;
+const FAR_SEGS_X = 300;
+const FAR_SEGS_Z = 375;
 
 function smoothstep(e0: number, e1: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
   return t * t * (3 - 2 * t);
-}
-
-function slidingMin2D(src: Float32Array, w: number, h: number, radius: number): Float32Array {
-  const tmp = new Float32Array(w * h);
-  const out = new Float32Array(w * h);
-  const dqIdx = new Int32Array(Math.max(w, h) + 2);
-  const dqVal = new Float32Array(Math.max(w, h) + 2);
-
-  // Horizontal pass
-  for (let y = 0; y < h; y++) {
-    const off = y * w;
-    let head = 0;
-    let tail = 0;
-    for (let x = 0; x < w + radius; x++) {
-      if (x < w) {
-        const v = src[off + x];
-        while (tail > head && dqVal[tail - 1] >= v) {
-          tail--;
-        }
-        dqIdx[tail] = x;
-        dqVal[tail] = v;
-        tail++;
-      }
-      if (x >= radius) {
-        const cx = x - radius;
-        while (head < tail && dqIdx[head] < cx - radius) {
-          head++;
-        }
-        tmp[off + cx] = dqVal[head];
-      }
-    }
-  }
-
-  // Vertical pass
-  for (let x = 0; x < w; x++) {
-    let head = 0;
-    let tail = 0;
-    for (let y = 0; y < h + radius; y++) {
-      if (y < h) {
-        const v = tmp[y * w + x];
-        while (tail > head && dqVal[tail - 1] >= v) {
-          tail--;
-        }
-        dqIdx[tail] = y;
-        dqVal[tail] = v;
-        tail++;
-      }
-      if (y >= radius) {
-        const cy = y - radius;
-        while (head < tail && dqIdx[head] < cy - radius) {
-          head++;
-        }
-        out[cy * w + x] = dqVal[head];
-      }
-    }
-  }
-
-  return out;
-}
-
-function boxBlur2D(src: Float32Array, w: number, h: number, radius: number): Float32Array {
-  const tmp = new Float32Array(w * h);
-  const out = new Float32Array(w * h);
-
-  for (let y = 0; y < h; y++) {
-    const off = y * w;
-    let acc = 0;
-    let cnt = 0;
-    for (let x = 0; x < Math.min(radius, w); x++) {
-      acc += src[off + x];
-      cnt++;
-    }
-    for (let x = 0; x < w; x++) {
-      if (x + radius < w) {
-        acc += src[off + x + radius];
-        cnt++;
-      }
-      if (x - radius - 1 >= 0) {
-        acc -= src[off + x - radius - 1];
-        cnt--;
-      }
-      tmp[off + x] = acc / cnt;
-    }
-  }
-
-  for (let x = 0; x < w; x++) {
-    let acc = 0;
-    let cnt = 0;
-    for (let y = 0; y < Math.min(radius, h); y++) {
-      acc += tmp[y * w + x];
-      cnt++;
-    }
-    for (let y = 0; y < h; y++) {
-      if (y + radius < h) {
-        acc += tmp[(y + radius) * w + x];
-        cnt++;
-      }
-      if (y - radius - 1 >= 0) {
-        acc -= tmp[(y - radius - 1) * w + x];
-        cnt--;
-      }
-      out[y * w + x] = acc / cnt;
-    }
-  }
-
-  return out;
 }
 
 function pointToSegDist(
@@ -248,6 +143,14 @@ function pushUpwardTri(
   uv.push(ax * 0.018, az * 0.018, x1 * 0.018, z1 * 0.018, x2 * 0.018, z2 * 0.018);
 }
 
+/** Heights are stored as whole centimetres above a fixed offset. */
+function decodeHeights(meta: TerrainMeta, buffer: ArrayBuffer): Float32Array {
+  const src = new Uint16Array(buffer);
+  const out = new Float32Array(src.length);
+  for (let i = 0; i < src.length; i++) out[i] = src[i] * 0.01 - meta.heightOffset;
+  return out;
+}
+
 export interface TerrainStats {
   peakHeight: number;
   rawMaxHeight: number;
@@ -283,6 +186,7 @@ export class TerrainSystem {
 
   private lastSnapX = Number.NaN;
   private lastSnapZ = Number.NaN;
+  private photo: PhotoGround | null = null;
   private carvedRiverCells = 0;
   private seaCells = 0;
 
@@ -302,7 +206,7 @@ export class TerrainSystem {
     this.rows = meta.rows;
 
     const count = this.cols * this.rows;
-    this.rawHeights = new Float32Array(rawBuffer.slice(0));
+    this.rawHeights = decodeHeights(meta, rawBuffer);
     this.heights = new Float32Array(count);
     this.isSea = new Uint8Array(count);
     this.lrtFlatMask = new Uint8Array(count);
@@ -420,27 +324,8 @@ export class TerrainSystem {
     }
     this.seaCells = qTail;
 
-    // 2. Urban DSM bare-earth filter (removes tower/mall roof contamination while preserving real mountains)
-    const forMin = new Float32Array(count);
-    for (let i = 0; i < count; i++) {
-      forMin[i] = this.isSea[i] ? 2.8 : this.rawHeights[i];
-    }
-    const localMin = slidingMin2D(forMin, cols, rows, 10);
-    const bareFloor = boxBlur2D(localMin, cols, rows, 6);
-
-    for (let i = 0; i < count; i++) {
-      if (this.isSea[i]) {
-        this.heights[i] = 0.0;
-        continue;
-      }
-      const rH = this.rawHeights[i];
-      const fH = bareFloor[i];
-      // Gate mountain preservation strictly on local bare-earth valley floor so tall
-      // urban towers (e.g. 66m TSW blocks on 0.2m floor) are flattened while real peaks stay 100%
-      const mFac = smoothstep(10, 26, fH);
-      const urbanH = Math.max(2.8, fH + Math.min(Math.max(rH - fH, 0), 3.0) * 0.35);
-      this.heights[i] = urbanH * (1 - mFac) + rH * mFac;
-    }
+    // 2. The survey already leaves out buildings; only low wet ground is lifted clear of the water plane
+    for (let i = 0; i < count; i++) this.heights[i] = this.isSea[i] ? 0 : Math.max(1.5, this.rawHeights[i]);
 
     // 3. Bidirectional smooth roadbed & LRT track corridor flattening
     const corridorSum = new Float32Array(count);
@@ -515,25 +400,25 @@ export class TerrainSystem {
     // Stamp non-bridge major roads
     for (const r of majorRoadsGlobal.roads) {
       if (r.pts.length < 2) continue;
-      const flatHalf = Math.max(10, r.w * 0.9);
-      const shoulder = flatHalf + 24;
-      const sh = smoothPolylineHeights(r.pts, 45, 3);
+      const flatHalf = Math.max(6, r.w * 0.6);
+      const shoulder = flatHalf + 12;
+      const sh = smoothPolylineHeights(r.pts, 120, 2);
       stampPolyline(r.pts, sh, flatHalf, shoulder, 0.6, false);
     }
 
     // Stamp non-bridge LRT tracks (higher priority weight)
     for (const tr of lrtData.allTracks) {
       if (tr.isBridge || tr.pts.length < 2) continue;
-      const sh = smoothPolylineHeights(tr.pts, 15.0, 4);
-      stampPolyline(tr.pts, sh, 20, 65, 2.5, true);
+      const sh = smoothPolylineHeights(tr.pts, 60, 4);
+      stampPolyline(tr.pts, sh, 12, 28, 2.5, true);
     }
 
-    // Stamp flat 45m pads around non-elevated LRT stations
+    // Stamp flat pads around non-elevated LRT stations
     for (const s of lrtData.stations) {
       if (s.isElevated) continue;
-      const targetH = Math.max(2.8, Math.min(10.0, this.sampleGrid(this.heights, s.x, s.z)));
-      const flatR = 45;
-      const shR = 90;
+      const targetH = Math.max(2.8, this.sampleGrid(this.heights, s.x, s.z));
+      const flatR = 24;
+      const shR = 48;
       const c0 = Math.max(0, Math.floor((s.x - shR - minX) / cellSizeX));
       const c1 = Math.min(cols - 1, Math.ceil((s.x + shR - minX) / cellSizeX));
       const r0 = Math.max(0, Math.floor((s.z - shR - minZ) / cellSizeZ));
@@ -643,7 +528,7 @@ export class TerrainSystem {
       }
       const cX = sumX / wa.pts.length;
       const cZ = sumZ / wa.pts.length;
-      const cBare = this.sampleGrid(bareFloor, cX, cZ);
+      const cBare = this.sampleGrid(this.heights, cX, cZ);
       const isHighland = cBare >= 18.0;
       const bedY = isHighland ? minVertH - 2.0 : lowlandBedY;
 
@@ -692,8 +577,8 @@ export class TerrainSystem {
     tracks: { pts: { x: number; y: number; z: number; bridgeFactor: number; isWaterBridge: boolean }[] }[],
   ): void {
     const { cols, rows, minX, minZ, cellSizeX, cellSizeZ } = this.meta;
-    const FLAT = 18;
-    const SHOULDER = 52;
+    const FLAT = 13;
+    const SHOULDER = 28;
     const count = cols * rows;
     const sum = new Float32Array(count);
     const weight = new Float32Array(count);
@@ -800,29 +685,23 @@ export class TerrainSystem {
       r = 0.52 * (1 - grassMix) + 0.33 * grassMix;
       g = 0.5 * (1 - grassMix) + 0.42 * grassMix;
       b = 0.42 * (1 - grassMix) + 0.21 * grassMix;
-    } else if (h < 160.0) {
-      // Subtropical Hong Kong forested foothills
-      const t = smoothstep(14, 160, h);
-      r = 0.25 + t * 0.07 + n * 0.035;
-      g = 0.35 + t * 0.04 + n * 0.04;
-      b = 0.18 + t * 0.04 + n * 0.02;
-    } else if (h < 380.0) {
-      // Montane scrub & granite rock outcrops
-      const t = smoothstep(160, 380, h);
-      r = 0.32 + t * 0.16 + n * 0.04;
-      g = 0.39 + t * 0.07 + n * 0.03;
-      b = 0.22 + t * 0.12 + n * 0.02;
+    } else if (h < 200.0) {
+      // Woodland on the lower slopes
+      const k = smoothstep(14, 200, h);
+      r = 0.2 + k * 0.05 + n * 0.035;
+      g = 0.28 + k * 0.03 + n * 0.04;
+      b = 0.14 + k * 0.03 + n * 0.02;
     } else {
-      // Castle Peak summit weathered granite ridges & upland grass
-      const t = smoothstep(380, 560, h);
-      r = 0.48 + t * 0.14 + n * 0.04;
-      g = 0.47 + t * 0.11 + n * 0.03;
-      b = 0.38 + t * 0.14 + n * 0.03;
+      // Scrub and rough grass, thinning towards the bare granite of the Castle Peak ridges
+      const k = smoothstep(200, 580, h);
+      r = 0.25 + k * 0.18 + n * 0.05;
+      g = 0.31 + k * 0.1 + n * 0.04;
+      b = 0.17 + k * 0.12 + n * 0.03;
     }
 
     // Exposed steep granite slope outcrops
     if (h > 30 && slope > 0.18) {
-      const rockMix = smoothstep(0.18, 0.55, slope) * 0.72;
+      const rockMix = smoothstep(0.18, 0.55, slope) * (0.25 + 0.5 * smoothstep(-0.2, 0.7, n));
       r = r * (1 - rockMix) + (0.55 + n * 0.04) * rockMix;
       g = g * (1 - rockMix) + (0.52 + n * 0.03) * rockMix;
       b = b * (1 - rockMix) + (0.47 + n * 0.03) * rockMix;
@@ -1048,7 +927,19 @@ export class TerrainSystem {
     }
   }
 
+  /** Lays aerial photographs over the ground along the line. */
+  public attachPhotoGround(photo: PhotoGround): void {
+    this.photo = photo;
+    for (const m of [this.farMesh, this.nearMesh]) photo.maskMaterial(m.material as THREE.Material);
+    this.group.add(photo.group);
+  }
+
+  public get photoGround(): PhotoGround | null {
+    return this.photo;
+  }
+
   public update(focusX: number, focusZ: number, dt: number): void {
+    this.photo?.update(focusX, focusZ);
     const snapX = Math.round(focusX / NEAR_SNAP) * NEAR_SNAP;
     const snapZ = Math.round(focusZ / NEAR_SNAP) * NEAR_SNAP;
     if (snapX !== this.lastSnapX || snapZ !== this.lastSnapZ) {
@@ -1086,6 +977,7 @@ export class TerrainSystem {
   }
 
   public dispose(): void {
+    this.photo?.dispose();
     this.farMesh?.geometry.dispose();
     (this.farMesh?.material as THREE.Material | undefined)?.dispose();
     this.nearMesh?.geometry.dispose();

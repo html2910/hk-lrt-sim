@@ -51,35 +51,20 @@ export function createStationLightboxTexture(
   canvas.height = h;
   const ctx = canvas.getContext('2d')!;
 
-  // Crisp illuminated white lightbox backing
-  ctx.fillStyle = '#f8fafc';
+  // Station names stand in white on the purple used throughout the Light Rail
+  ctx.fillStyle = '#3b1f78';
   ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = '#f08a24';
+  ctx.fillRect(0, 0, 14, h);
 
-  // Authentic MTR Light Rail navy top band + thin crimson accent strip
-  ctx.fillStyle = '#0b2c54';
-  ctx.fillRect(0, 0, w, 24);
-  ctx.fillStyle = '#c8102e';
-  ctx.fillRect(0, 24, w, 5);
-  ctx.fillStyle = '#0b2c54';
-  ctx.fillRect(0, h - 7, w, 7);
-
-  ctx.fillStyle = '#dbeafe';
-  ctx.font = '600 13px "PingFang HK", "Noto Sans TC", sans-serif';
-  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffffff';
   ctx.textAlign = 'left';
-  ctx.fillText(`輕鐵 LIGHT RAIL · 第${station.fareZone || '1'}收費區`, 14, 12);
-
-  // Station Chinese & English names
-  ctx.fillStyle = '#0b2c54';
-  const zhSize = station.nameZh.length >= 5 ? 32 : 40;
-  ctx.font = `700 ${zhSize}px "PingFang HK", "Microsoft JhengHei", "Noto Sans TC", sans-serif`;
   ctx.textBaseline = 'alphabetic';
-  ctx.fillText(station.nameZh, 18, 79);
-
-  const enSize = station.nameEn.length > 20 ? 15 : 19;
-  ctx.fillStyle = '#1e3a5f';
-  ctx.font = `600 ${enSize}px "Helvetica Neue", Arial, sans-serif`;
-  ctx.fillText(station.nameEn, 18, 108);
+  const room = w - (station.routes.length > 3 ? 160 : 100);
+  ctx.font = '600 56px "PingFang HK", "Microsoft JhengHei", "Noto Sans TC", sans-serif';
+  ctx.fillText(station.nameZh, 32, 68, room);
+  ctx.font = '500 26px "Helvetica Neue", Arial, sans-serif';
+  ctx.fillText(station.nameEn, 33, 106, room);
 
   // Colored route number badges stacked neatly on the right side
   const routes = station.routes.slice(0, 6);
@@ -95,7 +80,7 @@ export function createStationLightboxTexture(
     const col = Math.floor(i / 3);
     const row = i % 3;
     const bx = startRight - (cols - col) * badgeW - (cols - 1 - col) * gapX;
-    const by = 38 + row * (badgeH + gapY);
+    const by = 22 + row * (badgeH + gapY);
     const hex = routeColorMap.get(ref) ?? '#334155';
 
     roundRect(ctx, bx, by, badgeW, badgeH, 5);

@@ -33,7 +33,7 @@ ROUTE_COLORS: dict[str, str] = {
     "761P": "#6F2C91",
 }
 
-PODIUM_TERMINUS_REFS = {"001", "100", "280", "430", "500", "550", "600", "920"}
+PODIUM_TERMINUS_REFS = {"001", "600", "920"}  # under an estate; the aerial photographs show the other termini in the open
 ELEVATED_REFS = {"295", "300", "468"}
 TSW_MODERN_REFS = {
     "425", "435", "445", "448", "450", "455", "460",

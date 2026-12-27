@@ -99,6 +99,7 @@ export class StartMenu {
         <div class="menu-extra">
           <label>音量<input type="range" min="0" max="1" step="0.05" value="${volume}" id="menu-volume"></label>
           <label><input type="checkbox" id="sm-chk-debug">顯示效能數字</label>
+          <p class="menu-credit">建築、地形同航拍相：<a href="https://3d.map.gov.hk/" target="_blank" rel="noopener">地政總署 Open3Dhk</a>，版權屬香港特別行政區政府。路軌同道路：© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> 貢獻者。</p>
         </div>
       </footer>`;
     const q = <T extends HTMLElement>(sel: string) => this.root.querySelector(sel) as T;

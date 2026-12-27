@@ -18,6 +18,8 @@ import { isTouchMobileDevice, resolveDataUrl } from './utils/assetUrl';
 import { ChunkManager } from './world/ChunkManager';
 import { EnvironmentSystem, type TimeOfDay, type WeatherMode } from './world/EnvironmentSystem';
 import { FreeFlyCamera } from './world/FreeFlyCamera';
+import { PhotoGround, type GroundIndex } from './world/PhotoGround';
+import { RealCity, type CityIndex } from './world/RealCity';
 import { TerrainSystem } from './world/TerrainSystem';
 import type {
   ChunksIndex,
@@ -74,6 +76,8 @@ declare global {
         railSectors: number;
         loadedStations: number;
         aiTrains: number;
+        realBuildings: number;
+        realPending: number;
       };
       waitForChunks: () => Promise<void>;
     };
@@ -183,7 +187,7 @@ async function bootstrap(): Promise<void> {
   scene.add(sunLight);
   scene.add(sunLight.target);
 
-  const [terrainMeta, heightBuffer, lrtData, waterGlobal, majorRoadsGlobal, chunksIndex] =
+  const [terrainMeta, heightBuffer, lrtData, waterGlobal, majorRoadsGlobal, chunksIndex, groundIndex, treeBits, cityIndex] =
     await Promise.all([
       fetchJson<TerrainMeta>(resolveDataUrl('data/terrain_meta.json')),
       fetchBinary(resolveDataUrl('data/terrain_heightmap.bin')),
@@ -191,6 +195,9 @@ async function bootstrap(): Promise<void> {
       fetchJson<WaterGlobalData>(resolveDataUrl('data/water_global.json')),
       fetchJson<MajorRoadsGlobalData>(resolveDataUrl('data/major_roads_global.json')),
       fetchJson<ChunksIndex>(resolveDataUrl('data/chunks/chunks_index.json')),
+      fetchJson<GroundIndex>(resolveDataUrl('data/ground/index.json')),
+      fetchBinary(resolveDataUrl('data/ground/trees.bin')),
+      fetchJson<CityIndex>(resolveDataUrl('data/city/index.json')),
     ]);
 
   loading.step('鋪設路軌、車站同架空電纜', 0.4);
@@ -198,6 +205,16 @@ async function bootstrap(): Promise<void> {
 
   const terrain = new TerrainSystem(terrainMeta, heightBuffer, lrtData, waterGlobal, majorRoadsGlobal);
   scene.add(terrain.group);
+  terrain.attachPhotoGround(
+    new PhotoGround(
+      groundIndex,
+      new Uint8Array(treeBits),
+      { x: terrainMeta.minX, z: terrainMeta.minZ },
+      (x, z) => terrain.getGroundHeight(x, z),
+      isMobile ? { load: 760, unload: 950 } : { load: 1050, unload: 1300 },
+      isMobile ? 1024 : 2048,
+    ),
+  );
 
   const railTextures = new SharedRailTextures();
   const railElevation = new RailElevationModel(terrain, lrtData, waterGlobal);
@@ -209,8 +226,19 @@ async function bootstrap(): Promise<void> {
     chunksIndex,
     stationFactory.getClearanceZones(),
     chunkRadii,
-    isMobile ? 220 : 640,
+    isMobile ? 260 : 760,
+    new Set(cityIndex.replaced),
   );
+  const realCity = new RealCity(
+    cityIndex,
+    (x, z) => terrain.getGroundHeight(x, z),
+    railElevation,
+    stationFactory.getClearanceZones(),
+    isMobile
+      ? { sharp: 60, load: 420, unload: 560, sharpWidth: 1024, farWidth: 512 }
+      : { sharp: 170, load: 900, unload: 1080, sharpWidth: 2048, farWidth: 1024 },
+  );
+  scene.add(realCity.group);
   scene.add(chunkManager.group);
   scene.add(trackNetwork.group);
   scene.add(stationFactory.group);
@@ -223,7 +251,7 @@ async function bootstrap(): Promise<void> {
     viewRay.far = viewDir.length();
     viewRay.set(from, viewDir.normalize());
     let nearest = Infinity;
-    for (const world of [chunkManager.group, stationFactory.group]) {
+    for (const world of [chunkManager.group, realCity.group, stationFactory.group]) {
       world.traverse((o) => {
         // Trees and lamps are instanced; the camera may pass through those
         if (!(o instanceof THREE.Mesh) || o instanceof THREE.InstancedMesh) return;
@@ -311,6 +339,7 @@ async function bootstrap(): Promise<void> {
 
   const streamAround = (x: number, z: number, aggressive: boolean) => {
     chunkManager.update(x, z, aggressive);
+    realCity.update(x, z);
     trackNetwork.update(x, z, aggressive);
     stationFactory.update(x, z, aggressive);
   };
@@ -321,6 +350,8 @@ async function bootstrap(): Promise<void> {
     lrvModel.setNightLevel(night);
     for (const { lamp } of platformLamps) lamp.intensity = night * 55;
     signalAI.setNightLevel(night);
+    realCity.setNightMode(night);
+    terrain.photoGround?.setWet(weather === 'rain');
     lrvModel.setHeadlights(true);
     wiperOn = weather === 'rain';
   };
@@ -767,6 +798,8 @@ async function bootstrap(): Promise<void> {
         railSectors: rStats.loadedSectors,
         loadedStations: stationFactory.getLoadedCount(),
         aiTrains: signalAI.getActiveAICount(),
+        realBuildings: realCity.stats.buildings,
+        realPending: realCity.stats.pending + (terrain.photoGround?.pending ?? 0),
       };
     },
     waitForChunks: () => chunkManager.waitForIdle(),

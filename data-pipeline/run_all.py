@@ -1,4 +1,14 @@
-"""Run the complete Milestone 1 data preprocessing and verification pipeline."""
+"""Run the complete data preprocessing and verification pipeline.
+
+The surveyed buildings, ground and photographs come from the Lands Department and are built separately,
+after this script (needs numpy; the first step downloads about 16 GB and can be stopped and resumed):
+
+    python fetch_landsd_models.py CACHE terrain
+    python fetch_landsd_models.py CACHE buildings
+    python fetch_landsd_models.py CACHE infrastructure
+    python build_landsd_terrain.py CACHE Whole_HK_DTM_5m.asc
+    python build_landsd_city.py CACHE
+"""
 
 from __future__ import annotations
 

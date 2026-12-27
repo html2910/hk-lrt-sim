@@ -18,23 +18,19 @@
   "maxZ": 5115.997,
   "widthMeters": 9781.371,
   "depthMeters": 12180.945,
-  "cols": 600,
-  "rows": 750,
-  "cellSizeX": 16.3295,
-  "cellSizeZ": 16.2629,
-  "minHeight": 0.0,
-  "maxHeight": 562.997,
+  "cols": 1200,
+  "rows": 1500,
+  "cellSizeX": 8.157942,
+  "cellSizeZ": 8.126047,
+  "minHeight": -5.19,
+  "maxHeight": 581.1,
   "peakLocation": {
-    "x": -2618.12,
-    "z": 2530.19,
-    "lat": 22.388351,
-    "lon": 113.953172,
-    "height": 563.0
+    "x": -2593.9,
+    "z": 2531.9,
+    "height": 581.1
   },
-  "zoom": 13,
-  "tilesTotal": 16,
-  "tilesDownloaded": 0,
-  "encoding": "float32le",
+  "encoding": "uint16le-cm",
+  "heightOffset": 20.0,
   "rowOrder": "north_to_south_minZ_to_maxZ",
-  "source": "AWS Elevation Tiles (Terrarium)"
+  "source": "Lands Department, HKSAR Government: Digital Terrain Model (5 m) and 3D Visualisation Map ground meshes"
 }

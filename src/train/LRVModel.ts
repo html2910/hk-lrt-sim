@@ -1,9 +1,11 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { DriveState } from '../ui/instruments';
 import { CAB_EYE, CAB_PITCH, CabInterior } from './CabInterior';
 import {
   BOGIE_FRONT_OFF, BOGIE_REAR_OFF, CAR_LEN, createCarBodyGeometry, createCarMaterials, createLiverySheets,
-  DestinationSign, disposeCarBodyGeometry, DOOR_CENTRES_Z, HALF_W,
+  DestinationSign, disposeCarBodyGeometry, DOOR_CENTRES_Z, DOOR_LEAF_OFFSET, DOOR_MID_Y, HALF_W, HEAD_LAMPS, noseZ, SIGN,
+  TAIL_LAMPS,
   type CarBodyGeometry, type CarMaterials, type LiverySheets,
 } from './CarBody';
 import { createEmptySplineSample, type RouteSpline } from './RouteSpline';
@@ -55,36 +57,25 @@ export function assembleCar(p: CarParts, opts: { lead: boolean; pantograph: bool
   };
   add(p.geo.shell, p.mats.shell);
   add(p.geo.under, p.mats.dark);
+  add(p.geo.skirt, p.mats.skirt);
   add(p.geo.roofGear, p.mats.roof);
-  if (opts.pantograph) add(p.geo.pantograph, p.mats.dark);
+  add(p.geo.tail, p.mats.tail);
+  if (opts.pantograph) add(p.geo.pantograph, p.mats.maroon);
 
-  const face = add(p.geo.face, p.mats.face);
-  const rear = add(p.geo.face, p.mats.face);
-  rear.rotation.y = Math.PI;
-  const frontFace: THREE.Object3D[] = [face];
-
-  for (const end of [1, -1]) {
-    const isFront = end === 1;
+  // Everything the driver would see from the wrong side is hidden in the cab view
+  const frontFace: THREE.Object3D[] = [
+    add(p.geo.face, opts.lead ? p.mats.face : p.mats.faceTrailer),
+    add(p.geo.blackGear, p.mats.dark),
+  ];
+  if (opts.lead) {
     const sign = add(p.signGeo, p.sign, false);
-    sign.rotation.order = 'YXZ';
-    sign.rotation.set(-0.2, isFront ? 0 : Math.PI, 0);
-    sign.position.set(0, 3.13, end * (HALF_LEN - 0.21));
-    if (isFront) frontFace.push(sign);
-    for (const sx of [-0.78, 0.78]) {
-      const lamp = add(isFront && opts.lead ? p.lampGeo : p.tailGeo, isFront && opts.lead ? p.headLamp : p.tailLamp, false);
-      lamp.position.set(sx, 1.44, end * (HALF_LEN + 0.045));
-      lamp.rotation.y = isFront ? 0 : Math.PI;
-      if (isFront) frontFace.push(lamp);
-    }
+    frontFace.push(sign, add(p.lampGeo, p.headLamp, false));
   }
+  add(p.tailGeo, p.tailLamp, false);
 
   const doors: DoorPair[] = [];
   for (const z of DOOR_CENTRES_Z) {
-    const front = add(p.geo.doorLeaf, p.mats.door);
-    const back = add(p.geo.doorLeaf, p.mats.door);
-    front.position.set(HALF_W + 0.022, 1.94, z + 0.335);
-    back.position.set(HALF_W + 0.022, 1.94, z - 0.335);
-    doors.push({ front, rear: back, z });
+    doors.push({ front: add(p.geo.doorFront, p.mats.door), rear: add(p.geo.doorRear, p.mats.door), z });
   }
 
   const frontBogie = new THREE.Mesh(p.geo.bogie, p.mats.dark);
@@ -94,7 +85,32 @@ export function assembleCar(p: CarParts, opts: { lead: boolean; pantograph: bool
     rearBogie.position.z = HALF_LEN - BOGIE_REAR_OFF;
     group.add(frontBogie, rearBogie);
   }
-  return { group, frontBogie, rearBogie, frontFace, doors };
+  const rig = { group, frontBogie, rearBogie, frontFace, doors };
+  setDoors(rig, 0);
+  return rig;
+}
+
+/** The sign follows the curve of the windscreen. */
+function buildSign(): THREE.BufferGeometry {
+  const g = new THREE.PlaneGeometry(SIGN.width, SIGN.height, 12, 1);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const y = SIGN.y + p.getY(i);
+    p.setXYZ(i, p.getX(i), y, noseZ(p.getX(i), y) + 0.03);
+  }
+  return g;
+}
+
+function lampDiscs(at: [number, number][], r: number, z: (x: number, y: number) => number, back: boolean): THREE.BufferGeometry {
+  const discs = at.map(([x, y]) => {
+    const g = new THREE.CircleGeometry(r, 20);
+    if (back) g.rotateY(Math.PI);
+    g.translate(x, y, z(x, y));
+    return g;
+  });
+  const merged = mergeGeometries(discs, false)!;
+  for (const g of discs) g.dispose();
+  return merged;
 }
 
 export function createCarParts(sheets: LiverySheets, geo: CarBodyGeometry, sign: DestinationSign): CarParts {
@@ -104,9 +120,9 @@ export function createCarParts(sheets: LiverySheets, geo: CarBodyGeometry, sign:
     headLamp: new THREE.MeshBasicMaterial({ color: 0xfff4d8 }),
     tailLamp: new THREE.MeshBasicMaterial({ color: 0xe02a20 }),
     sign: new THREE.MeshBasicMaterial({ map: sign.texture, toneMapped: false }),
-    lampGeo: new THREE.CircleGeometry(0.095, 20),
-    tailGeo: new THREE.CircleGeometry(0.06, 16),
-    signGeo: new THREE.PlaneGeometry(1.7, 0.3),
+    lampGeo: lampDiscs(HEAD_LAMPS, 0.058, (x, y) => noseZ(x, y) + 0.012, false),
+    tailGeo: lampDiscs(TAIL_LAMPS, 0.065, () => -CAR_LEN / 2 - 0.03, true),
+    signGeo: buildSign(),
   };
 }
 
@@ -455,10 +471,10 @@ function fitFov(base: number, aspect: number): number {
 export function setDoors(car: CarRig, progress: number): void {
   // Plug doors move out a little, then slide along the body
   const out = Math.min(1, progress * 5) * 0.045;
-  const slide = Math.max(0, (progress - 0.12) / 0.88) * 0.62;
+  const slide = Math.max(0, (progress - 0.12) / 0.88) * 0.66;
   for (const d of car.doors) {
-    d.front.position.set(HALF_W + 0.022 + out, 1.94, d.z + 0.335 + slide);
-    d.rear.position.set(HALF_W + 0.022 + out, 1.94, d.z - 0.335 - slide);
+    d.front.position.set(HALF_W + 0.008 + out, DOOR_MID_Y, d.z + DOOR_LEAF_OFFSET + slide);
+    d.rear.position.set(HALF_W + 0.008 + out, DOOR_MID_Y, d.z - DOOR_LEAF_OFFSET - slide);
   }
 }
 
